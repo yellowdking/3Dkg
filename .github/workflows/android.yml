@@ -1,0 +1,108 @@
+name: Android CI & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: threedkg-ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Run Unit Tests
+        run: ./gradlew :core:test :app:testDebugUnitTest --stacktrace --no-daemon
+
+      - name: Decode Signing Keystore
+        id: keystore
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY_BASE64" ] && [ -n "$SIGNING_STORE_PASSWORD" ] && [ -n "$SIGNING_KEY_ALIAS" ] && [ -n "$SIGNING_KEY_PASSWORD" ]; then
+            umask 077
+            printf '%s' "$SIGNING_KEY_BASE64" | tr -d '\r\n ' | base64 -d > app/release.jks
+            keytool -list -keystore app/release.jks -storepass "$SIGNING_STORE_PASSWORD" -alias "$SIGNING_KEY_ALIAS" >/dev/null
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "::error::Missing SIGNING_KEY_BASE64 / SIGNING_STORE_PASSWORD / SIGNING_KEY_ALIAS / SIGNING_KEY_PASSWORD for release tag."
+            exit 1
+          else
+            echo "::notice::Signing secrets not configured yet; building unsigned release and debug APKs."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APKs
+        env:
+          SIGNING_KEY_FILE: app/release.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Prepare APK Artifact
+        run: |
+          mkdir -p dist
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --min-sdk-version 26 app/build/outputs/apk/release/app-release.apk
+            fi
+            cp app/build/outputs/apk/release/app-release.apk dist/3Dkg.apk
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              cp app/build/outputs/apk/release/app-release.apk "dist/3Dkg-${{ github.ref_name }}.apk"
+            fi
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "::error::Signed release APK is required for tag releases."
+            exit 1
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk dist/3Dkg.apk
+          fi
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Clean Up Signing Keystore
+        if: always()
+        run: rm -f app/release.jks
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3Dkg-APK
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/3Dkg-${{ github.ref_name }}.apk
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
