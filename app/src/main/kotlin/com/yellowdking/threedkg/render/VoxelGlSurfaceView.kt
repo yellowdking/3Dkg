@@ -11,7 +11,7 @@ import kotlin.math.hypot
 
 /**
  * OpenGL ES 3.0 `GLSurfaceView` with on-demand dirty/continuous render mode switching,
- * tap vs. orbit-drag disambiguation, and 2-finger pinch-zoom/pan gestures.
+ * tap vs. orbit-drag vs. selected-piece magnetic drag disambiguation, and 2-finger pinch-zoom/pan.
  */
 @SuppressLint("ViewConstructor")
 class VoxelGlSurfaceView(
@@ -20,6 +20,9 @@ class VoxelGlSurfaceView(
     private val onOrbitDelta: (deltaYawRad: Float, deltaPitchRad: Float) -> Unit,
     private val onPanDelta: (deltaRightPx: Float, deltaUpPx: Float, viewportHeightPx: Int) -> Unit,
     private val onZoomScale: (scaleFactor: Float) -> Unit,
+    private val onTryStartPieceDrag: (x: Float, y: Float, w: Int, h: Int) -> Boolean = { _, _, _, _ -> false },
+    private val onPieceDragMove: (x: Float, y: Float, w: Int, h: Int) -> Unit = { _, _, _, _ -> },
+    private val onPieceDragEnd: () -> Unit = {},
 ) : GLSurfaceView(context) {
 
     private val renderer: VoxelGlRenderer
@@ -32,6 +35,8 @@ class VoxelGlSurfaceView(
     private var downY = 0f
     private var downTimeMs = 0L
     private var isOrbitDragging = false
+    private var isPieceDragCandidate = false
+    private var isPieceDragging = false
     private var hadMultiTouch = false
 
     private val scaleDetector = ScaleGestureDetector(
@@ -87,10 +92,18 @@ class VoxelGlSurfaceView(
                 downY = event.y
                 downTimeMs = event.eventTime
                 isOrbitDragging = false
+                isPieceDragging = false
                 hadMultiTouch = false
+                isPieceDragCandidate = width > 0 && height > 0 &&
+                    onTryStartPieceDrag(event.x, event.y, width, height)
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (isPieceDragging) {
+                    onPieceDragEnd()
+                    isPieceDragging = false
+                }
+                isPieceDragCandidate = false
                 activePointerCount = event.pointerCount
                 hadMultiTouch = true
                 isOrbitDragging = false
@@ -113,20 +126,30 @@ class VoxelGlSurfaceView(
                 val dy = cy - lastY
 
                 if (count == 1 && !scaleDetector.isInProgress && !hadMultiTouch) {
-                    if (!isOrbitDragging) {
+                    if (!isOrbitDragging && !isPieceDragging) {
                         val travel = hypot(cx - downX, cy - downY)
                         if (travel >= touchSlopPx) {
-                            isOrbitDragging = true
+                            if (isPieceDragCandidate) {
+                                isPieceDragging = true
+                                onPieceDragMove(cx, cy, width, height)
+                            } else {
+                                isOrbitDragging = true
+                            }
                             lastX = cx
                             lastY = cy
                         }
                         return true
                     }
+
                     lastX = cx
                     lastY = cy
-                    val minDim = width.coerceAtMost(height).coerceAtLeast(1).toFloat()
-                    val sensitivity = (PI * 1.35 / minDim).toFloat()
-                    onOrbitDelta(-dx * sensitivity, dy * sensitivity)
+                    if (isPieceDragging) {
+                        onPieceDragMove(cx, cy, width, height)
+                    } else {
+                        val minDim = width.coerceAtMost(height).coerceAtLeast(1).toFloat()
+                        val sensitivity = (PI * 1.35 / minDim).toFloat()
+                        onOrbitDelta(-dx * sensitivity, dy * sensitivity)
+                    }
                 } else if (count >= 2) {
                     lastX = cx
                     lastY = cy
@@ -152,21 +175,35 @@ class VoxelGlSurfaceView(
             }
 
             MotionEvent.ACTION_UP -> {
-                val isTap = !hadMultiTouch &&
-                    !isOrbitDragging &&
-                    (event.eventTime - downTimeMs) < TAP_MAX_DURATION_MS &&
-                    hypot(event.x - downX, event.y - downY) < touchSlopPx
-                if (isTap && width > 0 && height > 0) {
-                    onTap(event.x, event.y, width, height)
+                if (isPieceDragging) {
+                    onPieceDragEnd()
+                } else {
+                    if (isPieceDragCandidate) {
+                        onPieceDragEnd()
+                    }
+                    val isTap = !hadMultiTouch &&
+                        !isOrbitDragging &&
+                        (event.eventTime - downTimeMs) < TAP_MAX_DURATION_MS &&
+                        hypot(event.x - downX, event.y - downY) < touchSlopPx
+                    if (isTap && width > 0 && height > 0) {
+                        onTap(event.x, event.y, width, height)
+                    }
                 }
                 activePointerCount = 0
                 isOrbitDragging = false
+                isPieceDragCandidate = false
+                isPieceDragging = false
                 hadMultiTouch = false
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                if (isPieceDragging || isPieceDragCandidate) {
+                    onPieceDragEnd()
+                }
                 activePointerCount = 0
                 isOrbitDragging = false
+                isPieceDragCandidate = false
+                isPieceDragging = false
                 hadMultiTouch = false
             }
         }

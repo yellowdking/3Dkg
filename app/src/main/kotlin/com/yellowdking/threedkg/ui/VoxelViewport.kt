@@ -26,6 +26,9 @@ fun VoxelViewport(
     onPanDelta: (deltaRightPx: Float, deltaUpPx: Float, viewportHeightPx: Int) -> Unit,
     onZoomScale: (scaleFactor: Float) -> Unit,
     modifier: Modifier = Modifier,
+    onTryStartPieceDrag: (x: Float, y: Float, w: Int, h: Int) -> Boolean = { _, _, _, _ -> false },
+    onPieceDragMove: (x: Float, y: Float, w: Int, h: Int) -> Unit = { _, _, _, _ -> },
+    onPieceDragEnd: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -34,6 +37,9 @@ fun VoxelViewport(
     val currentOnOrbit by rememberUpdatedState(onOrbitDelta)
     val currentOnPan by rememberUpdatedState(onPanDelta)
     val currentOnZoom by rememberUpdatedState(onZoomScale)
+    val currentTryStartDrag by rememberUpdatedState(onTryStartPieceDrag)
+    val currentDragMove by rememberUpdatedState(onPieceDragMove)
+    val currentDragEnd by rememberUpdatedState(onPieceDragEnd)
 
     val glView = remember(context) {
         VoxelGlSurfaceView(
@@ -42,6 +48,9 @@ fun VoxelViewport(
             onOrbitDelta = { yaw, pitch -> currentOnOrbit(yaw, pitch) },
             onPanDelta = { dx, dy, h -> currentOnPan(dx, dy, h) },
             onZoomScale = { scale -> currentOnZoom(scale) },
+            onTryStartPieceDrag = { x, y, w, h -> currentTryStartDrag(x, y, w, h) },
+            onPieceDragMove = { x, y, w, h -> currentDragMove(x, y, w, h) },
+            onPieceDragEnd = { currentDragEnd() },
         )
     }
 

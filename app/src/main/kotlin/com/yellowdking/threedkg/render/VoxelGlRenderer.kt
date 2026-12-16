@@ -3,16 +3,19 @@ package com.yellowdking.threedkg.render
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import com.yellowdking.threedkg.core.math.Vec3i
+import com.yellowdking.threedkg.core.model.AssemblyPiece
 import com.yellowdking.threedkg.core.model.BlockTone
 import com.yellowdking.threedkg.core.model.OptionPalette
 import com.yellowdking.threedkg.core.render.PoseInterpolator
 import com.yellowdking.threedkg.core.scene.ExplodedLayout
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.sin
 
 /**
  * Two-pass OpenGL ES 3.0 renderer:
- * - Pass 1: Offscreen MRT (instanced cubes + grid lines) into `ColorTexture` & `IdTexture`
+ * - Pass 1a: Offscreen MRT (solid instanced cubes into `ColorTexture` & `IdTexture`)
+ * - Pass 1b: Floor grid, slice wireframes, ghost X-ray cubes, and pulsing overlap boxes (`ColorTexture` only)
  * - Pass 2: Fullscreen Euclidean ID-jump concave silhouette outline & selection glow
  */
 internal class VoxelGlRenderer(
@@ -27,8 +30,9 @@ internal class VoxelGlRenderer(
     private var snapshotDirty = true
 
     private val interpolator = PoseInterpolator()
+    private var startTimeNanos = 0L
     private var lastFrameNanos = 0L
-    private var lastReportedAnimating = false
+    private var lastReportedContinuous = false
 
     private var viewportWidth = 1
     private var viewportHeight = 1
@@ -42,6 +46,7 @@ internal class VoxelGlRenderer(
     private var uVoxelViewProj = -1
     private var uVoxelSubtleTint = -1
     private var uVoxelEdgeWidthPx = -1
+    private var uVoxelAlpha = -1
     private var uLineViewProj = -1
     private var uOutlineColorTex = -1
     private var uOutlineIdTex = -1
@@ -52,9 +57,11 @@ internal class VoxelGlRenderer(
     private var uOutlineInnerPx = -1
     private var uOutlineGlowPx = -1
 
-    private var cubeMesh: InstancedCubeMesh? = null
+    private var solidCubeMesh: InstancedCubeMesh? = null
+    private var ghostCubeMesh: InstancedCubeMesh? = null
     private var gridMesh: ReferenceGridMesh? = null
     private var sliceOverlayMesh: SliceOverlayMesh? = null
+    private var overlapBoxMesh: OverlapBoxMesh? = null
     private val mrtFbo = OffscreenMrtFbo()
     private val slicedAwayScratch = ArrayList<Vec3i>()
 
@@ -94,6 +101,7 @@ internal class VoxelGlRenderer(
         uVoxelViewProj = GLES30.glGetUniformLocation(voxelProgram, "uViewProj")
         uVoxelSubtleTint = GLES30.glGetUniformLocation(voxelProgram, "uSubtleTint")
         uVoxelEdgeWidthPx = GLES30.glGetUniformLocation(voxelProgram, "uEdgeWidthPx")
+        uVoxelAlpha = GLES30.glGetUniformLocation(voxelProgram, "uAlpha")
 
         uLineViewProj = GLES30.glGetUniformLocation(lineProgram, "uViewProj")
 
@@ -110,10 +118,13 @@ internal class VoxelGlRenderer(
         GLES30.glGenVertexArrays(1, vaos, 0)
         fullscreenVaoId = vaos[0]
 
-        cubeMesh = InstancedCubeMesh()
+        solidCubeMesh = InstancedCubeMesh()
+        ghostCubeMesh = InstancedCubeMesh()
         gridMesh = ReferenceGridMesh()
         sliceOverlayMesh = SliceOverlayMesh()
-        lastFrameNanos = System.nanoTime()
+        overlapBoxMesh = OverlapBoxMesh()
+        startTimeNanos = System.nanoTime()
+        lastFrameNanos = startTimeNanos
         snapshotDirty = true
 
         GlUtils.drainGlErrors("onSurfaceCreated")
@@ -146,80 +157,43 @@ internal class VoxelGlRenderer(
         }
 
         val isAnimating = interpolator.advance(dtSeconds)
-        if (isAnimating != lastReportedAnimating) {
-            lastReportedAnimating = isAnimating
-            onAnimationStateChanged(isAnimating)
+        val hasOverlapPulse = snapshot.overlapCells.isNotEmpty()
+        val needsContinuous = isAnimating || hasOverlapPulse
+        if (needsContinuous != lastReportedContinuous) {
+            lastReportedContinuous = needsContinuous
+            onAnimationStateChanged(needsContinuous)
         }
 
         mrtFbo.ensureSize(viewportWidth, viewportHeight)
-        val mesh = cubeMesh ?: return
+        val solidMesh = solidCubeMesh ?: return
+        val ghostMesh = ghostCubeMesh ?: return
         val grid = gridMesh ?: return
         val sliceOverlay = sliceOverlayMesh ?: return
+        val overlapMesh = overlapBoxMesh ?: return
 
         val visiblePieces = snapshot.pieces.filter { it.visible && it.voxels.isNotEmpty() }
+        val xrayFocusId = snapshot.xrayFocusedPieceId?.takeIf { id ->
+            visiblePieces.any { it.id == id }
+        }
         val maxLayer = snapshot.sliceMaxLayer
         slicedAwayScratch.clear()
-        var solidVoxelCount = 0
-        for (piece in visiblePieces) {
-            if (maxLayer == null) {
-                solidVoxelCount += piece.voxels.size
-            } else {
-                for (voxel in piece.voxels) {
-                    val worldPos = piece.worldOffset + piece.rotation.rotate(voxel.localPos)
-                    if (worldPos.y < maxLayer) {
-                        solidVoxelCount++
-                    } else {
-                        slicedAwayScratch.add(worldPos)
-                    }
-                }
-            }
+
+        val solidPieces = if (xrayFocusId == null) {
+            visiblePieces
+        } else {
+            visiblePieces.filter { it.id == xrayFocusId }
+        }
+        val ghostPieces = if (xrayFocusId == null) {
+            emptyList()
+        } else {
+            visiblePieces.filter { it.id != xrayFocusId }
         }
 
-        mesh.updateInstances(solidVoxelCount) { out ->
-            var cursor = 0
-            for (pieceIdx in visiblePieces.indices) {
-                val piece = visiblePieces[pieceIdx]
-                val pose = interpolator.poseOf(piece.id)
-                val offset = pose?.offset ?: piece.worldOffset.toVec3f()
-                val quat = pose?.rotation ?: piece.rotation.toQuaternion()
-                val pieceSlotNorm = ((pieceIdx % 255) + 1) / 255f
-                val colorSlotNorm = (Math.floorMod(piece.optionColorId, 16) + 1) / 255f
-                val selectedFlag = if (piece.id in snapshot.selectedPieceIds) 1f else 0f
+        val solidCount = countRenderableVoxels(solidPieces, maxLayer, collectSliced = slicedAwayScratch)
+        packPieceInstances(solidMesh, solidCount, solidPieces, visiblePieces, snapshot.selectedPieceIds, maxLayer)
 
-                for (voxel in piece.voxels) {
-                    if (maxLayer != null) {
-                        val worldY = (piece.worldOffset + piece.rotation.rotate(voxel.localPos)).y
-                        if (worldY >= maxLayer) continue
-                    }
-                    val edgeRgb = OptionPalette.rgbFloatsForOptionId(
-                        originOptionId = voxel.originOptionId,
-                        fallbackColorId = piece.optionColorId,
-                    )
-                    // iPieceOffset (3)
-                    out[cursor++] = offset.x
-                    out[cursor++] = offset.y
-                    out[cursor++] = offset.z
-                    // iPieceQuat (4)
-                    out[cursor++] = quat.x
-                    out[cursor++] = quat.y
-                    out[cursor++] = quat.z
-                    out[cursor++] = quat.w
-                    // iLocalPos (3)
-                    out[cursor++] = voxel.localPos.x.toFloat()
-                    out[cursor++] = voxel.localPos.y.toFloat()
-                    out[cursor++] = voxel.localPos.z.toFloat()
-                    // iEdgeColor (3)
-                    out[cursor++] = edgeRgb[0]
-                    out[cursor++] = edgeRgb[1]
-                    out[cursor++] = edgeRgb[2]
-                    // iMeta (4)
-                    out[cursor++] = if (voxel.tone == BlockTone.DARK) 1f else 0f
-                    out[cursor++] = pieceSlotNorm
-                    out[cursor++] = colorSlotNorm
-                    out[cursor++] = selectedFlag
-                }
-            }
-        }
+        val ghostCount = if (ghostPieces.isEmpty()) 0 else countRenderableVoxels(ghostPieces, maxLayer, null)
+        packPieceInstances(ghostMesh, ghostCount, ghostPieces, visiblePieces, snapshot.selectedPieceIds, maxLayer)
 
         val aspect = viewportWidth.toFloat() / viewportHeight.toFloat()
         val viewProj = (snapshot.camera.projMatrix(aspect) * snapshot.camera.viewMatrix()).copyValues()
@@ -238,24 +212,37 @@ internal class VoxelGlRenderer(
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
 
-        // Pass 1a: Instanced voxels
+        // Pass 1a: Solid instanced voxels into ColorTexture + IdTexture
         GLES30.glUseProgram(voxelProgram)
         GLES30.glUniformMatrix4fv(uVoxelViewProj, 1, false, viewProj, 0)
         GLES30.glUniform1i(uVoxelSubtleTint, if (snapshot.subtleTintEnabled) 1 else 0)
         GLES30.glUniform1f(uVoxelEdgeWidthPx, (1.15f * density).coerceIn(1.1f, 3.6f))
-        mesh.drawAll()
+        GLES30.glUniform1f(uVoxelAlpha, 1.0f)
+        solidMesh.drawAll()
 
-        // Pass 1b: Floor grid, reference cage & slice wireframes into ColorTexture only
-        grid.ensureGridSize(snapshot.gridSize)
+        // Pass 1b: ColorTexture-only overlays (grid, slice wireframes, X-ray translucent pieces, overlap pulse)
+        grid.ensureGridSize(snapshot.gridSize, snapshot.showReferenceCage)
         sliceOverlay.update(snapshot.gridSize, maxLayer, slicedAwayScratch)
+        val elapsedSec = ((nowNanos - startTimeNanos) / 1_000_000_000.0).toFloat()
+        val pulse01 = 0.5f + 0.5f * sin(elapsedSec * 5.2f)
+        overlapMesh.update(snapshot.overlapCells, pulse01)
+
         GLES30.glDrawBuffers(1, colorOnlyAttachment, 0)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDepthMask(false)
+
+        if (ghostCount > 0) {
+            GLES30.glUniform1f(uVoxelAlpha, 0.22f)
+            ghostMesh.drawAll()
+        }
+
         GLES30.glUseProgram(lineProgram)
         GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
         grid.draw()
         sliceOverlay.draw()
+        overlapMesh.draw()
+
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
 
@@ -288,13 +275,90 @@ internal class VoxelGlRenderer(
         GlUtils.drainGlErrors("onDrawFrame")
     }
 
+    private fun countRenderableVoxels(
+        pieces: List<AssemblyPiece>,
+        maxLayer: Int?,
+        collectSliced: MutableList<Vec3i>?,
+    ): Int {
+        var count = 0
+        for (piece in pieces) {
+            if (maxLayer == null) {
+                count += piece.voxels.size
+            } else {
+                for (voxel in piece.voxels) {
+                    val worldPos = piece.worldOffset + piece.rotation.rotate(voxel.localPos)
+                    if (worldPos.y < maxLayer) {
+                        count++
+                    } else {
+                        collectSliced?.add(worldPos)
+                    }
+                }
+            }
+        }
+        return count
+    }
+
+    private fun packPieceInstances(
+        mesh: InstancedCubeMesh,
+        instanceCount: Int,
+        subset: List<AssemblyPiece>,
+        allVisible: List<AssemblyPiece>,
+        selectedIds: Set<String>,
+        maxLayer: Int?,
+    ) {
+        mesh.updateInstances(instanceCount) { out ->
+            var cursor = 0
+            for (piece in subset) {
+                val pieceIdx = allVisible.indexOfFirst { it.id == piece.id }.coerceAtLeast(0)
+                val pose = interpolator.poseOf(piece.id)
+                val offset = pose?.offset ?: piece.worldOffset.toVec3f()
+                val quat = pose?.rotation ?: piece.rotation.toQuaternion()
+                val pieceSlotNorm = ((pieceIdx % 255) + 1) / 255f
+                val colorSlotNorm = (Math.floorMod(piece.optionColorId, 16) + 1) / 255f
+                val selectedFlag = if (piece.id in selectedIds) 1f else 0f
+
+                for (voxel in piece.voxels) {
+                    if (maxLayer != null) {
+                        val worldY = (piece.worldOffset + piece.rotation.rotate(voxel.localPos)).y
+                        if (worldY >= maxLayer) continue
+                    }
+                    val edgeRgb = OptionPalette.rgbFloatsForOptionId(
+                        originOptionId = voxel.originOptionId,
+                        fallbackColorId = piece.optionColorId,
+                    )
+                    out[cursor++] = offset.x
+                    out[cursor++] = offset.y
+                    out[cursor++] = offset.z
+                    out[cursor++] = quat.x
+                    out[cursor++] = quat.y
+                    out[cursor++] = quat.z
+                    out[cursor++] = quat.w
+                    out[cursor++] = voxel.localPos.x.toFloat()
+                    out[cursor++] = voxel.localPos.y.toFloat()
+                    out[cursor++] = voxel.localPos.z.toFloat()
+                    out[cursor++] = edgeRgb[0]
+                    out[cursor++] = edgeRgb[1]
+                    out[cursor++] = edgeRgb[2]
+                    out[cursor++] = if (voxel.tone == BlockTone.DARK) 1f else 0f
+                    out[cursor++] = pieceSlotNorm
+                    out[cursor++] = colorSlotNorm
+                    out[cursor++] = selectedFlag
+                }
+            }
+        }
+    }
+
     fun release() {
-        cubeMesh?.release()
-        cubeMesh = null
+        solidCubeMesh?.release()
+        solidCubeMesh = null
+        ghostCubeMesh?.release()
+        ghostCubeMesh = null
         gridMesh?.release()
         gridMesh = null
         sliceOverlayMesh?.release()
         sliceOverlayMesh = null
+        overlapBoxMesh?.release()
+        overlapBoxMesh = null
         mrtFbo.release()
         if (fullscreenVaoId != 0) {
             GLES30.glDeleteVertexArrays(1, intArrayOf(fullscreenVaoId), 0)

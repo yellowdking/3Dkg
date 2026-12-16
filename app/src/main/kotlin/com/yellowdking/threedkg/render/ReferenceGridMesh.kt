@@ -14,6 +14,7 @@ internal class ReferenceGridMesh {
     private val vboId: Int
     private var vertexCount = 0
     private var builtGridSize = -1
+    private var builtShowCage = true
 
     init {
         val vaos = IntArray(1)
@@ -34,9 +35,10 @@ internal class ReferenceGridMesh {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
 
-    fun ensureGridSize(gridSize: Int) {
-        if (gridSize == builtGridSize) return
+    fun ensureGridSize(gridSize: Int, showCage: Boolean = true) {
+        if (gridSize == builtGridSize && showCage == builtShowCage) return
         builtGridSize = gridSize
+        builtShowCage = showCage
 
         val minC = -0.5f
         val maxC = gridSize - 0.5f
@@ -67,19 +69,21 @@ internal class ReferenceGridMesh {
         }
 
         // Reference cage vertical & top edges
-        val cr = 0.78f
-        val cg = 0.82f
-        val cb = 0.87f
-        val ca = 0.55f
-        addLine(minC, floorY, minC, minC, maxC, minC, cr, cg, cb, ca)
-        addLine(maxC, floorY, minC, maxC, maxC, minC, cr, cg, cb, ca)
-        addLine(maxC, floorY, maxC, maxC, maxC, maxC, cr, cg, cb, ca)
-        addLine(minC, floorY, maxC, minC, maxC, maxC, cr, cg, cb, ca)
+        if (showCage) {
+            val cr = 0.78f
+            val cg = 0.82f
+            val cb = 0.87f
+            val ca = 0.55f
+            addLine(minC, floorY, minC, minC, maxC, minC, cr, cg, cb, ca)
+            addLine(maxC, floorY, minC, maxC, maxC, minC, cr, cg, cb, ca)
+            addLine(maxC, floorY, maxC, maxC, maxC, maxC, cr, cg, cb, ca)
+            addLine(minC, floorY, maxC, minC, maxC, maxC, cr, cg, cb, ca)
 
-        addLine(minC, maxC, minC, maxC, maxC, minC, cr, cg, cb, ca)
-        addLine(maxC, maxC, minC, maxC, maxC, maxC, cr, cg, cb, ca)
-        addLine(maxC, maxC, maxC, minC, maxC, maxC, cr, cg, cb, ca)
-        addLine(minC, maxC, maxC, minC, maxC, minC, cr, cg, cb, ca)
+            addLine(minC, maxC, minC, maxC, maxC, minC, cr, cg, cb, ca)
+            addLine(maxC, maxC, minC, maxC, maxC, maxC, cr, cg, cb, ca)
+            addLine(maxC, maxC, maxC, minC, maxC, maxC, cr, cg, cb, ca)
+            addLine(minC, maxC, maxC, minC, maxC, minC, cr, cg, cb, ca)
+        }
 
         vertexCount = data.size / 7
         val buf = ByteBuffer.allocateDirect(data.size * Float.SIZE_BYTES)

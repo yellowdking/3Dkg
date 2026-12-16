@@ -1,7 +1,6 @@
 package com.yellowdking.threedkg.ui.editor
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,12 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yellowdking.threedkg.core.camera.CameraPreset
 import com.yellowdking.threedkg.core.camera.ProjectionMode
 import com.yellowdking.threedkg.core.editor.EditorEngine
@@ -43,21 +39,25 @@ import com.yellowdking.threedkg.core.editor.EditorTool
 import com.yellowdking.threedkg.core.model.BlockTone
 import com.yellowdking.threedkg.core.model.OptionPalette
 import com.yellowdking.threedkg.render.RenderSceneSnapshot
-import com.yellowdking.threedkg.state.EditorIntent
-import com.yellowdking.threedkg.state.EditorUiState
-import com.yellowdking.threedkg.state.EditorViewModel
+import com.yellowdking.threedkg.state.WorkspaceIntent
+import com.yellowdking.threedkg.state.WorkspaceMode
+import com.yellowdking.threedkg.state.WorkspaceUiState
+import com.yellowdking.threedkg.state.WorkspaceViewModel
 import com.yellowdking.threedkg.ui.VoxelViewport
+import com.yellowdking.threedkg.ui.common.CompactChipButton
+import com.yellowdking.threedkg.ui.common.FloatingCapsule
+import com.yellowdking.threedkg.ui.common.WorkspaceModeTabs
 
 @Composable
 fun EditorScreen(
-    viewModel: EditorViewModel,
+    uiState: WorkspaceUiState,
+    viewModel: WorkspaceViewModel,
     modifier: Modifier = Modifier,
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val view = LocalView.current
 
-    LaunchedEffect(uiState.editHapticCounter) {
-        if (uiState.editHapticCounter > 0L) {
+    LaunchedEffect(uiState.hapticTickCounter) {
+        if (uiState.hapticTickCounter > 0L) {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
     }
@@ -67,7 +67,7 @@ fun EditorScreen(
     }
     val renderSnapshot = remember(
         activePiece,
-        uiState.camera,
+        uiState.editorCamera,
         uiState.editor.gridSize,
         uiState.subtleTintEnabled,
         uiState.editor.sliceMaxLayer,
@@ -75,11 +75,12 @@ fun EditorScreen(
         RenderSceneSnapshot(
             pieces = listOf(activePiece),
             selectedPieceIds = setOf(activePiece.id),
-            camera = uiState.camera,
+            camera = uiState.editorCamera,
             gridSize = uiState.editor.gridSize,
             subtleTintEnabled = uiState.subtleTintEnabled,
             explodeFactor = 0f,
             sliceMaxLayer = uiState.editor.sliceMaxLayer,
+            showReferenceCage = true,
         )
     }
 
@@ -87,16 +88,16 @@ fun EditorScreen(
         VoxelViewport(
             snapshot = renderSnapshot,
             onTap = { x, y, w, h ->
-                viewModel.dispatch(EditorIntent.TapViewport(x, y, w, h))
+                viewModel.dispatch(WorkspaceIntent.EditorTapViewport(x, y, w, h))
             },
             onOrbitDelta = { dYaw, dPitch ->
-                viewModel.dispatch(EditorIntent.OrbitCamera(dYaw, dPitch))
+                viewModel.dispatch(WorkspaceIntent.OrbitCamera(dYaw, dPitch))
             },
             onPanDelta = { dx, dy, h ->
-                viewModel.dispatch(EditorIntent.PanCamera(dx, dy, h))
+                viewModel.dispatch(WorkspaceIntent.PanCamera(dx, dy, h))
             },
             onZoomScale = { scale ->
-                viewModel.dispatch(EditorIntent.ZoomCamera(scale))
+                viewModel.dispatch(WorkspaceIntent.ZoomCamera(scale))
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -115,7 +116,7 @@ fun EditorScreen(
             gridSize = uiState.editor.gridSize,
             sliceMaxLayer = uiState.editor.sliceMaxLayer,
             onSliceChanged = { layer ->
-                viewModel.dispatch(EditorIntent.SetSliceMaxLayer(layer))
+                viewModel.dispatch(WorkspaceIntent.SetSliceMaxLayer(layer))
             },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -125,93 +126,88 @@ fun EditorScreen(
         BottomToolDock(
             activeTool = uiState.editor.activeTool,
             brushTone = uiState.editor.brushTone,
-            onSelectTool = { viewModel.dispatch(EditorIntent.SelectTool(it)) },
-            onSelectTone = { viewModel.dispatch(EditorIntent.SetBrushTone(it)) },
+            onSelectTool = { viewModel.dispatch(WorkspaceIntent.SelectTool(it)) },
+            onSelectTone = { viewModel.dispatch(WorkspaceIntent.SetBrushTone(it)) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }
-
-    if (uiState.showPuzzleSheet) {
-        PuzzleLibrarySheet(
-            currentName = uiState.editor.puzzleName,
-            currentGridSize = uiState.editor.gridSize,
-            savedPuzzles = uiState.savedPuzzles,
-            onDismiss = { viewModel.dispatch(EditorIntent.SetPuzzleSheetVisible(false)) },
-            onSaveCurrent = { name -> viewModel.dispatch(EditorIntent.SavePuzzleToLibrary(name)) },
-            onCreateNew = { size -> viewModel.dispatch(EditorIntent.CreateNewPuzzle(size)) },
-            onLoadPuzzle = { puzzle -> viewModel.dispatch(EditorIntent.LoadPuzzle(puzzle)) },
-            onRenamePuzzle = { id, newName ->
-                viewModel.dispatch(EditorIntent.RenamePuzzle(id, newName))
-            },
-            onDeletePuzzle = { id -> viewModel.dispatch(EditorIntent.DeletePuzzle(id)) },
-        )
-    }
 }
 
 @Composable
 private fun TopOverlayControls(
-    uiState: EditorUiState,
-    onDispatch: (EditorIntent) -> Unit,
+    uiState: WorkspaceUiState,
+    onDispatch: (WorkspaceIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Row 1: Puzzle sheet + Grid size | Projection + Subtle tint + Camera presets
+        // Row 1: Mode tabs + Grid size / Puzzle | Projection + Subtle tint + Camera presets
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FloatingCapsule {
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    CompactChipButton(
-                        label = "题目",
-                        selected = false,
-                        onClick = { onDispatch(EditorIntent.SetPuzzleSheetVisible(true)) },
-                    )
-                    for (size in EditorEngine.SUPPORTED_GRID_SIZES) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WorkspaceModeTabs(
+                    activeMode = WorkspaceMode.EDITOR,
+                    onSelectMode = { onDispatch(WorkspaceIntent.SwitchMode(it)) },
+                )
+                FloatingCapsule {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         CompactChipButton(
-                            label = "${size}³",
-                            selected = uiState.editor.gridSize == size,
-                            onClick = { onDispatch(EditorIntent.SetGridSize(size)) },
+                            label = "题目",
+                            selected = false,
+                            onClick = { onDispatch(WorkspaceIntent.SetPuzzleSheetVisible(true)) },
                         )
+                        for (size in EditorEngine.SUPPORTED_GRID_SIZES) {
+                            CompactChipButton(
+                                label = "${size}³",
+                                selected = uiState.editor.gridSize == size,
+                                onClick = { onDispatch(WorkspaceIntent.SetGridSize(size)) },
+                            )
+                        }
                     }
                 }
             }
 
-            FloatingCapsule {
+            FloatingCapsule(modifier = Modifier.padding(start = 6.dp)) {
                 Row(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     CompactChipButton(
-                        label = if (uiState.camera.projectionMode == ProjectionMode.ORTHOGRAPHIC) {
+                        label = if (uiState.editorCamera.projectionMode == ProjectionMode.ORTHOGRAPHIC) {
                             "正交"
                         } else {
                             "透视"
                         },
                         selected = false,
-                        onClick = { onDispatch(EditorIntent.ToggleProjection) },
+                        onClick = { onDispatch(WorkspaceIntent.ToggleProjection) },
                     )
                     CompactChipButton(
                         label = "微染",
                         selected = uiState.subtleTintEnabled,
-                        onClick = { onDispatch(EditorIntent.ToggleSubtleTint) },
+                        onClick = { onDispatch(WorkspaceIntent.ToggleSubtleTint) },
                     )
                     CompactChipButton(
                         label = "视角",
                         selected = uiState.showCameraPresets,
-                        onClick = { onDispatch(EditorIntent.ToggleCameraPresets) },
+                        onClick = { onDispatch(WorkspaceIntent.ToggleCameraPresets) },
                     )
                 }
             }
@@ -235,7 +231,7 @@ private fun TopOverlayControls(
                         CompactChipButton(
                             label = label,
                             selected = false,
-                            onClick = { onDispatch(EditorIntent.ApplyCameraPreset(preset)) },
+                            onClick = { onDispatch(WorkspaceIntent.ApplyCameraPreset(preset)) },
                         )
                     }
                 }
@@ -267,7 +263,7 @@ private fun TopOverlayControls(
                                 .background(
                                     if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
                                 )
-                                .clickable { onDispatch(EditorIntent.SelectSlot(slot.id)) }
+                                .clickable { onDispatch(WorkspaceIntent.SelectSlot(slot.id)) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -294,21 +290,21 @@ private fun TopOverlayControls(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
-                        onClick = { onDispatch(EditorIntent.Undo) },
+                        onClick = { onDispatch(WorkspaceIntent.EditorUndo) },
                         enabled = uiState.editor.canUndo,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text("撤销", style = MaterialTheme.typography.labelMedium)
                     }
                     TextButton(
-                        onClick = { onDispatch(EditorIntent.Redo) },
+                        onClick = { onDispatch(WorkspaceIntent.EditorRedo) },
                         enabled = uiState.editor.canRedo,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text("重做", style = MaterialTheme.typography.labelMedium)
                     }
                     TextButton(
-                        onClick = { onDispatch(EditorIntent.ClearActiveSlot) },
+                        onClick = { onDispatch(WorkspaceIntent.ClearActiveSlot) },
                         enabled = uiState.editor.activeSlot.voxels.isNotEmpty(),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
@@ -418,44 +414,4 @@ private fun ToneSwatchButton(
             color = Color(0xFF111827),
         )
     }
-}
-
-@Composable
-private fun CompactChipButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (selected) Color(0xFF2563EB).copy(alpha = 0.14f) else Color.Transparent,
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color(0xFF2563EB) else Color(0xFF374151),
-        )
-    }
-}
-
-@Composable
-private fun FloatingCapsule(
-    modifier: Modifier = Modifier,
-    elevationDp: Int = 2,
-    content: @Composable () -> Unit,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xF2FFFFFF),
-        shadowElevation = elevationDp.dp,
-        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
-        content = content,
-    )
 }

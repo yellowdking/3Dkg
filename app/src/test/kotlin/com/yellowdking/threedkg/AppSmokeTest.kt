@@ -6,6 +6,7 @@ import com.yellowdking.threedkg.core.editor.EditorState
 import com.yellowdking.threedkg.core.math.DiscreteRotation
 import com.yellowdking.threedkg.core.math.Vec3f
 import com.yellowdking.threedkg.core.picking.Ray3f
+import com.yellowdking.threedkg.core.sandbox.SandboxEngine
 import com.yellowdking.threedkg.render.RenderSceneSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,7 +14,7 @@ import org.junit.Test
 
 class AppSmokeTest {
     @Test
-    fun coreEngineAndEditorSnapshotAreWired() {
+    fun coreEngineEditorAndSandboxSnapshotsAreWired() {
         assertEquals(24, DiscreteRotation.ALL_24.size)
 
         val editor = EditorState(gridSize = 4)
@@ -23,14 +24,18 @@ class AppSmokeTest {
         )
         assertTrue(result.mutated)
 
+        val sandbox = SandboxEngine.loadDemoScene()
         val snapshot = RenderSceneSnapshot(
-            pieces = listOf(result.state.activeSlot.toAssemblyPiece()),
-            selectedPieceIds = setOf(result.state.activeSlotId),
-            camera = OrbitCameraState(target = result.state.gridCenter),
+            pieces = sandbox.pieces,
+            selectedPieceIds = sandbox.selectedPieceIds,
+            camera = OrbitCameraState(target = sandbox.sceneCenter()),
             gridSize = result.state.gridSize,
-            sliceMaxLayer = 2,
+            overlapCells = sandbox.overlapReport.overlappingCells.keys,
+            xrayFocusedPieceId = sandbox.xrayFocusedPieceId,
+            explodeFactor = 0.25f,
+            showReferenceCage = false,
         )
-        assertEquals(2, snapshot.sliceMaxLayer)
-        assertEquals(4, snapshot.gridSize)
+        assertEquals(3, snapshot.pieces.size)
+        assertEquals(0.25f, snapshot.explodeFactor, 1e-5f)
     }
 }

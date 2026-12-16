@@ -59,6 +59,7 @@ in float vSelectedFlag;
 
 uniform int uSubtleTint;
 uniform float uEdgeWidthPx;
+uniform float uAlpha;
 
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outId;
@@ -97,7 +98,7 @@ void main() {
     float edgeMask = 1.0 - smoothstep(uEdgeWidthPx - 0.65, uEdgeWidthPx + 0.65, pxDist);
 
     vec3 finalRgb = mix(shaded, vEdgeColor, edgeMask * 0.92);
-    outColor = vec4(finalRgb, 1.0);
+    outColor = vec4(finalRgb, uAlpha);
     outId = vec4(vPieceSlotNorm, vColorSlotNorm, vSelectedFlag, 1.0);
 }
 """

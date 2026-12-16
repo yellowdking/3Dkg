@@ -1,6 +1,7 @@
 package com.yellowdking.threedkg.render
 
 import com.yellowdking.threedkg.core.camera.OrbitCameraState
+import com.yellowdking.threedkg.core.math.Vec3i
 import com.yellowdking.threedkg.core.model.AssemblyPiece
 import com.yellowdking.threedkg.core.scene.DemoScenes
 
@@ -15,4 +16,7 @@ data class RenderSceneSnapshot(
     val subtleTintEnabled: Boolean = false,
     val explodeFactor: Float = 0f,
     val sliceMaxLayer: Int? = null,
+    val overlapCells: Set<Vec3i> = emptySet(),
+    val xrayFocusedPieceId: String? = null,
+    val showReferenceCage: Boolean = true,
 )
