@@ -1,0 +1,151 @@
+package com.yellowdking.threedkg.render
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.opengl.GLSurfaceView
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import kotlin.math.PI
+
+/**
+ * OpenGL ES 3.0 `GLSurfaceView` with on-demand dirty/continuous render mode switching
+ * and 1-finger orbit + 2-finger pinch-zoom/pan gestures.
+ */
+@SuppressLint("ViewConstructor")
+class VoxelGlSurfaceView(
+    context: Context,
+    private val onOrbitDelta: (deltaYawRad: Float, deltaPitchRad: Float) -> Unit,
+    private val onPanDelta: (deltaRightPx: Float, deltaUpPx: Float, viewportHeightPx: Int) -> Unit,
+    private val onZoomScale: (scaleFactor: Float) -> Unit,
+) : GLSurfaceView(context) {
+
+    private val renderer: VoxelGlRenderer
+
+    private var activePointerCount = 0
+    private var lastX = 0f
+    private var lastY = 0f
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val factor = detector.scaleFactor
+                if (factor.isFinite() && factor > 0.05f) {
+                    onZoomScale(factor)
+                }
+                return true
+            }
+        },
+    )
+
+    init {
+        setEGLContextClientVersion(3)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        preserveEGLContextOnPause = true
+
+        val density = context.resources.displayMetrics.density
+        renderer = VoxelGlRenderer(
+            density = density,
+            onAnimationStateChanged = { animating ->
+                post {
+                    renderMode = if (animating) {
+                        RENDERMODE_CONTINUOUSLY
+                    } else {
+                        RENDERMODE_WHEN_DIRTY
+                    }
+                }
+            },
+        )
+        setRenderer(renderer)
+        renderMode = RENDERMODE_WHEN_DIRTY
+    }
+
+    fun submitSnapshot(snapshot: RenderSceneSnapshot) {
+        renderer.updateSnapshot(snapshot)
+        requestRender()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                activePointerCount = 1
+                lastX = event.x
+                lastY = event.y
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                activePointerCount = event.pointerCount
+                lastX = centroidX(event)
+                lastY = centroidY(event)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val count = event.pointerCount
+                if (count != activePointerCount) {
+                    activePointerCount = count
+                    lastX = centroidX(event)
+                    lastY = centroidY(event)
+                    return true
+                }
+
+                val cx = centroidX(event)
+                val cy = centroidY(event)
+                val dx = cx - lastX
+                val dy = cy - lastY
+                lastX = cx
+                lastY = cy
+
+                if (count == 1 && !scaleDetector.isInProgress) {
+                    val minDim = width.coerceAtMost(height).coerceAtLeast(1).toFloat()
+                    val sensitivity = (PI * 1.35 / minDim).toFloat()
+                    onOrbitDelta(-dx * sensitivity, dy * sensitivity)
+                } else if (count >= 2) {
+                    onPanDelta(dx, -dy, height.coerceAtLeast(1))
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                val remaining = event.pointerCount - 1
+                activePointerCount = remaining
+                if (remaining > 0) {
+                    val upIdx = event.actionIndex
+                    var sx = 0f
+                    var sy = 0f
+                    for (i in 0 until event.pointerCount) {
+                        if (i == upIdx) continue
+                        sx += event.getX(i)
+                        sy += event.getY(i)
+                    }
+                    lastX = sx / remaining
+                    lastY = sy / remaining
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                activePointerCount = 0
+            }
+        }
+        return true
+    }
+
+    fun releaseRenderer() {
+        queueEvent {
+            renderer.release()
+        }
+    }
+
+    private fun centroidX(e: MotionEvent): Float {
+        var sum = 0f
+        for (i in 0 until e.pointerCount) sum += e.getX(i)
+        return sum / e.pointerCount.coerceAtLeast(1)
+    }
+
+    private fun centroidY(e: MotionEvent): Float {
+        var sum = 0f
+        for (i in 0 until e.pointerCount) sum += e.getY(i)
+        return sum / e.pointerCount.coerceAtLeast(1)
+    }
+}
