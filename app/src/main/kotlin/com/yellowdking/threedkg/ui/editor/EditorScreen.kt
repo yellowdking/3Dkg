@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -109,6 +110,7 @@ fun EditorScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         )
 
@@ -120,6 +122,7 @@ fun EditorScreen(
             },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
+                .displayCutoutPadding()
                 .padding(end = 12.dp),
         )
 
@@ -131,6 +134,7 @@ fun EditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }
@@ -324,7 +328,7 @@ private fun BottomToolDock(
     onSelectTone: (BlockTone) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FloatingCapsule(modifier = modifier, elevationDp = 4) {
+    FloatingCapsule(modifier = modifier, elevationDp = 6) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

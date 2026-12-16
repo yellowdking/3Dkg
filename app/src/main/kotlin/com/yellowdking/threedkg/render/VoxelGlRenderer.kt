@@ -33,6 +33,7 @@ internal class VoxelGlRenderer(
     private var startTimeNanos = 0L
     private var lastFrameNanos = 0L
     private var lastReportedContinuous = false
+    private var wasIdle = true
 
     private var viewportWidth = 1
     private var viewportHeight = 1
@@ -139,7 +140,7 @@ internal class VoxelGlRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val nowNanos = System.nanoTime()
-        val dtSeconds = if (lastFrameNanos == 0L) {
+        val rawDtSeconds = if (lastFrameNanos == 0L) {
             0f
         } else {
             ((nowNanos - lastFrameNanos) / 1_000_000_000.0).toFloat()
@@ -147,8 +148,10 @@ internal class VoxelGlRenderer(
         lastFrameNanos = nowNanos
 
         val snapshot = latestSnapshot
+        var wokeFromIdle = false
         if (snapshotDirty) {
             snapshotDirty = false
+            wokeFromIdle = wasIdle
             val explodedOffsets = ExplodedLayout.computeRenderOffsets(
                 pieces = snapshot.pieces,
                 explodeFactor = snapshot.explodeFactor,
@@ -156,9 +159,11 @@ internal class VoxelGlRenderer(
             interpolator.syncTargets(snapshot.pieces, explodedOffsets)
         }
 
+        val dtSeconds = if (wokeFromIdle) 0f else rawDtSeconds.coerceIn(0f, 0.033f)
         val isAnimating = interpolator.advance(dtSeconds)
         val hasOverlapPulse = snapshot.overlapCells.isNotEmpty()
         val needsContinuous = isAnimating || hasOverlapPulse
+        wasIdle = !needsContinuous
         if (needsContinuous != lastReportedContinuous) {
             lastReportedContinuous = needsContinuous
             onAnimationStateChanged(needsContinuous)

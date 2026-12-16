@@ -23,15 +23,15 @@ import com.yellowdking.threedkg.state.WorkspaceMode
 @Composable
 fun FloatingCapsule(
     modifier: Modifier = Modifier,
-    elevationDp: Int = 2,
+    elevationDp: Int = 3,
     content: @Composable () -> Unit,
 ) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xF2FFFFFF),
+        color = Color(0xF5FFFFFF),
         shadowElevation = elevationDp.dp,
-        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
         content = content,
     )
 }

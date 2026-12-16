@@ -68,4 +68,16 @@ class PoseInterpolatorTest {
         val targetQuat = rotatedA.rotation.toQuaternion()
         assertTrue(kotlin.math.abs(endQuat.dot(targetQuat)) > 0.9999f)
     }
+
+    @Test
+    fun largeIdleDeltaIsClampedSoAnimationStartsSmoothly() {
+        val interpolator = PoseInterpolator()
+        val initial = samplePiece(id = "A")
+        interpolator.syncTargets(listOf(initial))
+
+        val rotated = initial.rotatedAroundWorldAxis(com.yellowdking.threedkg.core.math.SignedAxis.POS_X, 1)
+        interpolator.syncTargets(listOf(rotated))
+        assertTrue(interpolator.advance(5.0f))
+        assertTrue(interpolator.isAnimating())
+    }
 }

@@ -38,6 +38,8 @@ class VoxelGlSurfaceView(
     private var isPieceDragCandidate = false
     private var isPieceDragging = false
     private var hadMultiTouch = false
+    private var isTouchActive = false
+    private var isRendererContinuous = false
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -60,18 +62,32 @@ class VoxelGlSurfaceView(
         val density = context.resources.displayMetrics.density
         renderer = VoxelGlRenderer(
             density = density,
-            onAnimationStateChanged = { animating ->
+            onAnimationStateChanged = { continuous ->
                 post {
-                    renderMode = if (animating) {
-                        RENDERMODE_CONTINUOUSLY
-                    } else {
-                        RENDERMODE_WHEN_DIRTY
-                    }
+                    isRendererContinuous = continuous
+                    syncRenderMode()
                 }
             },
         )
         setRenderer(renderer)
-        renderMode = RENDERMODE_WHEN_DIRTY
+        syncRenderMode()
+    }
+
+    private fun syncRenderMode() {
+        val target = if (isTouchActive || isRendererContinuous) {
+            RENDERMODE_CONTINUOUSLY
+        } else {
+            RENDERMODE_WHEN_DIRTY
+        }
+        if (renderMode != target) {
+            renderMode = target
+        }
+    }
+
+    override fun onPause() {
+        isTouchActive = false
+        syncRenderMode()
+        super.onPause()
     }
 
     fun submitSnapshot(snapshot: RenderSceneSnapshot) {
@@ -85,6 +101,8 @@ class VoxelGlSurfaceView(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                isTouchActive = true
+                syncRenderMode()
                 activePointerCount = 1
                 lastX = event.x
                 lastY = event.y
@@ -194,6 +212,8 @@ class VoxelGlSurfaceView(
                 isPieceDragCandidate = false
                 isPieceDragging = false
                 hadMultiTouch = false
+                isTouchActive = false
+                syncRenderMode()
             }
 
             MotionEvent.ACTION_CANCEL -> {
@@ -205,6 +225,8 @@ class VoxelGlSurfaceView(
                 isPieceDragCandidate = false
                 isPieceDragging = false
                 hadMultiTouch = false
+                isTouchActive = false
+                syncRenderMode()
             }
         }
         return true

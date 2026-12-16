@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -139,6 +141,7 @@ fun SandboxScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         )
 
@@ -148,6 +151,7 @@ fun SandboxScreen(
                 onStep = { steps -> viewModel.dispatch(WorkspaceIntent.SandboxStepDepth(steps)) },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .displayCutoutPadding()
                     .padding(end = 12.dp),
             )
         }
@@ -158,6 +162,7 @@ fun SandboxScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp),
         )
     }
@@ -488,7 +493,7 @@ private fun SandboxBottomDock(
     val sandbox = uiState.sandbox
     val selected = sandbox.primarySelectedPiece
 
-    FloatingCapsule(modifier = modifier.fillMaxWidth(), elevationDp = 4) {
+    FloatingCapsule(modifier = modifier.fillMaxWidth(), elevationDp = 6) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -563,7 +568,8 @@ private fun SandboxBottomDock(
                     valueRange = 0f..1f,
                     modifier = Modifier
                         .weight(1f)
-                        .height(28.dp),
+                        .height(28.dp)
+                        .systemGestureExclusion(),
                     colors = SliderDefaults.colors(
                         thumbColor = Color(0xFF2563EB),
                         activeTrackColor = Color(0xFF2563EB),

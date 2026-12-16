@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,11 +49,11 @@ fun ThirdAxisStepperBar(
     var accumulatedDy by remember { mutableFloatStateOf(0f) }
 
     Surface(
-        modifier = modifier,
+        modifier = modifier.systemGestureExclusion(),
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xEBFFFFFF),
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+        color = Color(0xF2FFFFFF),
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),

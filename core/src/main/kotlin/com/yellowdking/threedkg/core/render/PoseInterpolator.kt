@@ -86,7 +86,7 @@ class PoseInterpolator {
     }
 
     fun advance(deltaSeconds: Float): Boolean {
-        val dt = deltaSeconds.coerceIn(0f, 0.1f)
+        val dt = deltaSeconds.coerceIn(0f, MAX_STEP_DELTA_SEC)
         var anyAnimating = false
         for (entry in entries.values) {
             if (entry.offsetDuration > 0f && entry.offsetElapsed < entry.offsetDuration) {
@@ -122,6 +122,7 @@ class PoseInterpolator {
     companion object {
         const val ROTATION_DURATION_SEC = 0.140f
         const val TRANSLATION_DURATION_SEC = 0.070f
+        const val MAX_STEP_DELTA_SEC = 0.075f
 
         fun easeOutCubic(t: Float): Float {
             val u = 1f - t.coerceIn(0f, 1f)
