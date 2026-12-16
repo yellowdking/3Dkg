@@ -14,4 +14,5 @@ data class RenderSceneSnapshot(
     val gridSize: Int = DemoScenes.DEFAULT_GRID_SIZE,
     val subtleTintEnabled: Boolean = false,
     val explodeFactor: Float = 0f,
+    val sliceMaxLayer: Int? = null,
 )

@@ -5,25 +5,34 @@ import android.content.Context
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
 import kotlin.math.PI
+import kotlin.math.hypot
 
 /**
- * OpenGL ES 3.0 `GLSurfaceView` with on-demand dirty/continuous render mode switching
- * and 1-finger orbit + 2-finger pinch-zoom/pan gestures.
+ * OpenGL ES 3.0 `GLSurfaceView` with on-demand dirty/continuous render mode switching,
+ * tap vs. orbit-drag disambiguation, and 2-finger pinch-zoom/pan gestures.
  */
 @SuppressLint("ViewConstructor")
 class VoxelGlSurfaceView(
     context: Context,
+    private val onTap: (screenX: Float, screenY: Float, viewportWidthPx: Int, viewportHeightPx: Int) -> Unit,
     private val onOrbitDelta: (deltaYawRad: Float, deltaPitchRad: Float) -> Unit,
     private val onPanDelta: (deltaRightPx: Float, deltaUpPx: Float, viewportHeightPx: Int) -> Unit,
     private val onZoomScale: (scaleFactor: Float) -> Unit,
 ) : GLSurfaceView(context) {
 
     private val renderer: VoxelGlRenderer
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var activePointerCount = 0
     private var lastX = 0f
     private var lastY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var downTimeMs = 0L
+    private var isOrbitDragging = false
+    private var hadMultiTouch = false
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -74,10 +83,17 @@ class VoxelGlSurfaceView(
                 activePointerCount = 1
                 lastX = event.x
                 lastY = event.y
+                downX = event.x
+                downY = event.y
+                downTimeMs = event.eventTime
+                isOrbitDragging = false
+                hadMultiTouch = false
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 activePointerCount = event.pointerCount
+                hadMultiTouch = true
+                isOrbitDragging = false
                 lastX = centroidX(event)
                 lastY = centroidY(event)
             }
@@ -95,14 +111,25 @@ class VoxelGlSurfaceView(
                 val cy = centroidY(event)
                 val dx = cx - lastX
                 val dy = cy - lastY
-                lastX = cx
-                lastY = cy
 
-                if (count == 1 && !scaleDetector.isInProgress) {
+                if (count == 1 && !scaleDetector.isInProgress && !hadMultiTouch) {
+                    if (!isOrbitDragging) {
+                        val travel = hypot(cx - downX, cy - downY)
+                        if (travel >= touchSlopPx) {
+                            isOrbitDragging = true
+                            lastX = cx
+                            lastY = cy
+                        }
+                        return true
+                    }
+                    lastX = cx
+                    lastY = cy
                     val minDim = width.coerceAtMost(height).coerceAtLeast(1).toFloat()
                     val sensitivity = (PI * 1.35 / minDim).toFloat()
                     onOrbitDelta(-dx * sensitivity, dy * sensitivity)
                 } else if (count >= 2) {
+                    lastX = cx
+                    lastY = cy
                     onPanDelta(dx, -dy, height.coerceAtLeast(1))
                 }
             }
@@ -124,8 +151,23 @@ class VoxelGlSurfaceView(
                 }
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
+                val isTap = !hadMultiTouch &&
+                    !isOrbitDragging &&
+                    (event.eventTime - downTimeMs) < TAP_MAX_DURATION_MS &&
+                    hypot(event.x - downX, event.y - downY) < touchSlopPx
+                if (isTap && width > 0 && height > 0) {
+                    onTap(event.x, event.y, width, height)
+                }
                 activePointerCount = 0
+                isOrbitDragging = false
+                hadMultiTouch = false
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                activePointerCount = 0
+                isOrbitDragging = false
+                hadMultiTouch = false
             }
         }
         return true
@@ -147,5 +189,9 @@ class VoxelGlSurfaceView(
         var sum = 0f
         for (i in 0 until e.pointerCount) sum += e.getY(i)
         return sum / e.pointerCount.coerceAtLeast(1)
+    }
+
+    companion object {
+        private const val TAP_MAX_DURATION_MS = 350L
     }
 }

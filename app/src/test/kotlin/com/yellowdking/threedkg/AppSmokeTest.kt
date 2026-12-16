@@ -1,36 +1,36 @@
 package com.yellowdking.threedkg
 
 import com.yellowdking.threedkg.core.camera.OrbitCameraState
-import com.yellowdking.threedkg.core.camera.ProjectionMode
+import com.yellowdking.threedkg.core.editor.EditorEngine
+import com.yellowdking.threedkg.core.editor.EditorState
 import com.yellowdking.threedkg.core.math.DiscreteRotation
-import com.yellowdking.threedkg.core.math.ScreenFlipDirection
-import com.yellowdking.threedkg.core.math.ViewAxisMapper
-import com.yellowdking.threedkg.core.scene.DemoScenes
+import com.yellowdking.threedkg.core.math.Vec3f
+import com.yellowdking.threedkg.core.picking.Ray3f
 import com.yellowdking.threedkg.render.RenderSceneSnapshot
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppSmokeTest {
     @Test
-    fun coreEngineAndRenderSnapshotAreWired() {
+    fun coreEngineAndEditorSnapshotAreWired() {
         assertEquals(24, DiscreteRotation.ALL_24.size)
-        val pieces = DemoScenes.createPhase2ShowcaseScene()
-        val camera = OrbitCameraState()
-        val snapshot = RenderSceneSnapshot(
-            pieces = pieces,
-            selectedPieceIds = setOf(pieces.first().id),
-            camera = camera,
-            subtleTintEnabled = false,
-        )
-        assertEquals(ProjectionMode.ORTHOGRAPHIC, snapshot.camera.projectionMode)
-        assertFalse(snapshot.subtleTintEnabled)
 
-        val axis = ViewAxisMapper.worldRotationAxisForFlip(
-            camera.viewMatrix(),
-            ScreenFlipDirection.TILT_RIGHT,
+        val editor = EditorState(gridSize = 4)
+        val result = EditorEngine.handleRayTap(
+            editor,
+            Ray3f(Vec3f(1.2f, 5f, 2.2f), Vec3f(0f, -1f, 0f)),
         )
-        val rotated = pieces.first().rotatedAroundWorldPivot(axis)
-        assertEquals(pieces.first().voxels.size, rotated.voxels.size)
+        assertTrue(result.mutated)
+
+        val snapshot = RenderSceneSnapshot(
+            pieces = listOf(result.state.activeSlot.toAssemblyPiece()),
+            selectedPieceIds = setOf(result.state.activeSlotId),
+            camera = OrbitCameraState(target = result.state.gridCenter),
+            gridSize = result.state.gridSize,
+            sliceMaxLayer = 2,
+        )
+        assertEquals(2, snapshot.sliceMaxLayer)
+        assertEquals(4, snapshot.gridSize)
     }
 }

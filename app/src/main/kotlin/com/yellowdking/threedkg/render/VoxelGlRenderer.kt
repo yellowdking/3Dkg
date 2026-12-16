@@ -2,7 +2,7 @@ package com.yellowdking.threedkg.render
 
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
-import com.yellowdking.threedkg.core.math.Vec3f
+import com.yellowdking.threedkg.core.math.Vec3i
 import com.yellowdking.threedkg.core.model.BlockTone
 import com.yellowdking.threedkg.core.model.OptionPalette
 import com.yellowdking.threedkg.core.render.PoseInterpolator
@@ -54,7 +54,9 @@ internal class VoxelGlRenderer(
 
     private var cubeMesh: InstancedCubeMesh? = null
     private var gridMesh: ReferenceGridMesh? = null
+    private var sliceOverlayMesh: SliceOverlayMesh? = null
     private val mrtFbo = OffscreenMrtFbo()
+    private val slicedAwayScratch = ArrayList<Vec3i>()
 
     private val optionColorPaletteFlat: FloatArray = FloatArray(16 * 3).apply {
         for (i in 0 until 16) {
@@ -110,6 +112,7 @@ internal class VoxelGlRenderer(
 
         cubeMesh = InstancedCubeMesh()
         gridMesh = ReferenceGridMesh()
+        sliceOverlayMesh = SliceOverlayMesh()
         lastFrameNanos = System.nanoTime()
         snapshotDirty = true
 
@@ -151,14 +154,28 @@ internal class VoxelGlRenderer(
         mrtFbo.ensureSize(viewportWidth, viewportHeight)
         val mesh = cubeMesh ?: return
         val grid = gridMesh ?: return
+        val sliceOverlay = sliceOverlayMesh ?: return
 
         val visiblePieces = snapshot.pieces.filter { it.visible && it.voxels.isNotEmpty() }
-        var totalVoxels = 0
+        val maxLayer = snapshot.sliceMaxLayer
+        slicedAwayScratch.clear()
+        var solidVoxelCount = 0
         for (piece in visiblePieces) {
-            totalVoxels += piece.voxels.size
+            if (maxLayer == null) {
+                solidVoxelCount += piece.voxels.size
+            } else {
+                for (voxel in piece.voxels) {
+                    val worldPos = piece.worldOffset + piece.rotation.rotate(voxel.localPos)
+                    if (worldPos.y < maxLayer) {
+                        solidVoxelCount++
+                    } else {
+                        slicedAwayScratch.add(worldPos)
+                    }
+                }
+            }
         }
 
-        mesh.updateInstances(totalVoxels) { out ->
+        mesh.updateInstances(solidVoxelCount) { out ->
             var cursor = 0
             for (pieceIdx in visiblePieces.indices) {
                 val piece = visiblePieces[pieceIdx]
@@ -170,6 +187,10 @@ internal class VoxelGlRenderer(
                 val selectedFlag = if (piece.id in snapshot.selectedPieceIds) 1f else 0f
 
                 for (voxel in piece.voxels) {
+                    if (maxLayer != null) {
+                        val worldY = (piece.worldOffset + piece.rotation.rotate(voxel.localPos)).y
+                        if (worldY >= maxLayer) continue
+                    }
                     val edgeRgb = OptionPalette.rgbFloatsForOptionId(
                         originOptionId = voxel.originOptionId,
                         fallbackColorId = piece.optionColorId,
@@ -224,8 +245,9 @@ internal class VoxelGlRenderer(
         GLES30.glUniform1f(uVoxelEdgeWidthPx, (1.15f * density).coerceIn(1.1f, 3.6f))
         mesh.drawAll()
 
-        // Pass 1b: Floor grid & reference cage into ColorTexture only
+        // Pass 1b: Floor grid, reference cage & slice wireframes into ColorTexture only
         grid.ensureGridSize(snapshot.gridSize)
+        sliceOverlay.update(snapshot.gridSize, maxLayer, slicedAwayScratch)
         GLES30.glDrawBuffers(1, colorOnlyAttachment, 0)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -233,6 +255,7 @@ internal class VoxelGlRenderer(
         GLES30.glUseProgram(lineProgram)
         GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
         grid.draw()
+        sliceOverlay.draw()
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
 
@@ -270,6 +293,8 @@ internal class VoxelGlRenderer(
         cubeMesh = null
         gridMesh?.release()
         gridMesh = null
+        sliceOverlayMesh?.release()
+        sliceOverlayMesh = null
         mrtFbo.release()
         if (fullscreenVaoId != 0) {
             GLES30.glDeleteVertexArrays(1, intArrayOf(fullscreenVaoId), 0)

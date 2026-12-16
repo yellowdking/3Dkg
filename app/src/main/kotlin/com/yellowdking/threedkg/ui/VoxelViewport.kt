@@ -21,6 +21,7 @@ import com.yellowdking.threedkg.render.VoxelGlSurfaceView
 @Composable
 fun VoxelViewport(
     snapshot: RenderSceneSnapshot,
+    onTap: (screenX: Float, screenY: Float, viewportWidthPx: Int, viewportHeightPx: Int) -> Unit,
     onOrbitDelta: (deltaYawRad: Float, deltaPitchRad: Float) -> Unit,
     onPanDelta: (deltaRightPx: Float, deltaUpPx: Float, viewportHeightPx: Int) -> Unit,
     onZoomScale: (scaleFactor: Float) -> Unit,
@@ -29,6 +30,7 @@ fun VoxelViewport(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val currentOnTap by rememberUpdatedState(onTap)
     val currentOnOrbit by rememberUpdatedState(onOrbitDelta)
     val currentOnPan by rememberUpdatedState(onPanDelta)
     val currentOnZoom by rememberUpdatedState(onZoomScale)
@@ -36,6 +38,7 @@ fun VoxelViewport(
     val glView = remember(context) {
         VoxelGlSurfaceView(
             context = context,
+            onTap = { x, y, w, h -> currentOnTap(x, y, w, h) },
             onOrbitDelta = { yaw, pitch -> currentOnOrbit(yaw, pitch) },
             onPanDelta = { dx, dy, h -> currentOnPan(dx, dy, h) },
             onZoomScale = { scale -> currentOnZoom(scale) },
